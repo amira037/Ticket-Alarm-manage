@@ -821,6 +821,18 @@ body{background:var(--bg);color:var(--white);font-family:'Noto Sans KR',sans-ser
             <input type="datetime-local" class="form-input" id="perf-open-at" style="color-scheme:dark;cursor:pointer;">
           </div>
           <div class="form-group"><label>1인 최대 매수</label><input type="number" class="form-input" id="perf-max-qty" placeholder="4" min="1" max="10"></div>
+          <div class="form-group"><label>예매 마감 (회차마다)</label>
+            <select class="form-select" id="perf-cutoff">
+              <option value="0">공연 시작 시각까지</option>
+              <option value="1">공연 1시간 전</option>
+              <option value="2">공연 2시간 전</option>
+              <option value="3">공연 3시간 전</option>
+              <option value="6">공연 6시간 전</option>
+              <option value="12">공연 12시간 전</option>
+              <option value="24">공연 하루 전 (같은 시각)</option>
+              <option value="48">공연 이틀 전 (같은 시각)</option>
+            </select>
+          </div>
         </div>
         <div class="hint" style="margin-bottom:12px;">예매 상태는 회차 상태보다 우선합니다. '오픈 예정'이면 회차가 '예매 중'이어도 예매할 수 없어요. 자동 오픈 일시를 넣으면 그 시각(한국 시간)에 자동으로 예매가 열립니다. 이때 열리는 건 '예매 중'인 회차뿐이니, 같이 열 회차는 회차 관리에서 '예매 중'으로 미리 바꿔 두세요.</div>
         <button class="save-btn" onclick="savePerf()">전체 설정 저장</button>
@@ -1835,15 +1847,20 @@ function syncOpenAtField() {
   document.getElementById('perf-open-at-group').style.display =
     document.getElementById('perf-open').value === 'soon' ? '' : 'none';
 }
+// 예매 마감: 공연 몇 시간 전 (설정 없으면 3시간) — api/config.js 와 같은 규칙
+function cutoffHours() {
+  const h = Number(performance && performance.bookingCutoffHours);
+  return Number.isFinite(h) && h >= 0 ? h : 3;
+}
 function renderAudienceStatus() {
   const archived = !!performances.find(p => p.id === PID)?.archived;
   const st  = perfBookingStatus(performance, archived);
   const now = Date.now();
   const todayStr = new Date(now + 9 * 3600 * 1000).toISOString().slice(0, 10);
-  const sellable = sessions.filter(s => {   // 지금(또는 오픈 시) 예매 가능한 회차: 예매 중 + 지나지 않음 + 공연 3시간 전 이전
+  const sellable = sessions.filter(s => {   // 지금(또는 오픈 시) 예매 가능한 회차: 예매 중 + 지나지 않음 + 예매 마감(공연 N시간 전) 이전
     if (s.status !== 'open' || !s.date || s.date < todayStr) return false;
     const t = kstTs(s.date + 'T' + (s.time || '00:00'));
-    return t === null || now < t - 3 * 3600 * 1000;
+    return t === null || now < t - cutoffHours() * 3600 * 1000;
   }).length;
   const soonCnt = sessions.filter(s => s.status === 'soon' && s.date >= todayStr).length;
   let cls, html;
@@ -2185,6 +2202,7 @@ function syncPerfForm(){
   document.getElementById('perf-open-at').value        =performance.openAt       ||'';
   syncOpenAtField();
   document.getElementById('perf-max-qty').value        =performance.maxQty       ||4;
+  document.getElementById('perf-cutoff').value         =String(cutoffHours());
 }
 async function savePerf(){
   const data={
@@ -2213,6 +2231,7 @@ async function savePerf(){
     open:         document.getElementById('perf-open').value,
     openAt:       document.getElementById('perf-open').value==='soon' ? document.getElementById('perf-open-at').value : '',
     maxQty:       parseInt(document.getElementById('perf-max-qty').value)||4,
+    bookingCutoffHours: parseInt(document.getElementById('perf-cutoff').value),
   };
   if(!/^[A-Z]{2}$/.test(data.resPrefix)){toast('예약번호 접두어는 영문 2자리로 입력해 주세요.');return;}
   const r=await callAPI({action:'savePerformance',data});

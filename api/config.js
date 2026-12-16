@@ -23,8 +23,9 @@ export default async function handler(req, res) {
   // 실제 예매 상태 (보관 → 마감, 오픈 일시가 지난 '오픈 예정' → 예매 중)
   performance.open = perfBookingStatus(performance, { archived: list.find(p => p.id === pid)?.archived });
 
-  // 공연 3시간 전 자동 마감 체크
-  const CUTOFF_HOURS = 3;
+  // 공연 N시간 전 자동 마감 (관리자 → 예매 설정 '예매 마감', 없으면 3시간)
+  const cutoffSetting = Number(performance.bookingCutoffHours);
+  const CUTOFF_HOURS = Number.isFinite(cutoffSetting) && cutoffSetting >= 0 ? cutoffSetting : 3;
   const now = Date.now();
 
   function isClosedByTime(s) {
