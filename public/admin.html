@@ -166,7 +166,19 @@ body{background:var(--bg);color:var(--white);font-family:'Noto Sans KR',sans-ser
 .check-status.ok{color:#4caf7d;}
 .check-status.fail{color:#e07b7b;}
 .empty-state{text-align:center;padding:32px;color:var(--gray2);font-size:var(--fs-sm);line-height:2;}
-.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--surface);border:1px solid var(--gold);border-radius:var(--radius);color:var(--white);font-size:var(--fs-sm);padding:12px 20px;z-index:999;opacity:0;pointer-events:none;transition:opacity .3s;white-space:nowrap;}
+.toast{position:fixed;bottom:calc(20px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);box-sizing:border-box;text-align:center;line-height:1.5;background:var(--surface);border:1px solid var(--gold);border-radius:var(--radius);color:var(--white);font-size:var(--fs-sm);padding:12px 20px;z-index:999;opacity:0;pointer-events:none;transition:opacity .3s;white-space:normal;word-break:keep-all;}
+/* 좁은 화면: 맨 위 버튼들이 화면 밖으로 밀어내지 않게 줄바꿈 (그래서 알림이 화면 가운데에 뜸) */
+@media (max-width:640px){
+  .topbar{flex-wrap:wrap;height:auto;min-height:52px;padding:8px 12px;gap:8px;}
+  .topbar-right{flex-wrap:wrap;gap:6px;}
+}
+html,body{max-width:100%;overflow-x:hidden;}
+.done-modal{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:1000;padding:16px;}
+.done-modal .box{background:var(--surface);border:1px solid var(--gold);border-radius:8px;padding:22px 20px;width:100%;max-width:360px;text-align:center;}
+.done-modal .ttl{font-size:var(--fs-md);font-weight:700;color:var(--gold);margin-bottom:12px;}
+.done-modal .row{font-size:var(--fs-sm);color:var(--white);line-height:1.9;}
+.done-modal .sub{font-size:var(--fs-xs);margin-top:10px;line-height:1.6;white-space:pre-line;}
+.done-modal button{margin-top:16px;width:100%;background:var(--gold);color:#111;border:0;border-radius:var(--radius);padding:11px;font-family:inherit;font-weight:700;cursor:pointer;}
 .toast.show{opacity:1;}
 .mode-label{font-size:var(--fs-xs);color:var(--gold);margin-bottom:10px;display:none;}
 .mode-label.show{display:block;}
@@ -502,6 +514,14 @@ body{background:var(--bg);color:var(--white);font-family:'Noto Sans KR',sans-ser
             💳 현장결제 예정
           </label>
           <div style="font-size:var(--fs-xs);color:var(--gray);margin-top:6px;margin-left:25px;">현장에서 결제 예정 — 당일 입금확인 버튼으로 처리. 알림톡 발송 안 됨.</div>
+        </div>
+        <!-- 현장 발권 요청 -->
+        <div style="background:#1a140f;border:1px solid #4a3418;border-radius:var(--radius);padding:12px 14px;margin-bottom:12px;">
+          <label style="display:flex;align-items:center;gap:10px;font-size:var(--fs-sm);color:#e0a060;cursor:pointer;font-weight:500;">
+            <input type="checkbox" id="m-onsite-issue" style="width:15px;height:15px;accent-color:#e0a060;">
+            🎫 현장 발권 요청
+          </label>
+          <div style="font-size:var(--fs-xs);color:var(--gray);margin-top:6px;margin-left:25px;">현장에서 종이 티켓을 받아야 하는 예약 — 인원부 이름 옆에 '현장발권' 배지가 떠요.</div>
         </div>
         <div id="m-alim-wrap">
           <label style="display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--gray);margin-bottom:14px;cursor:pointer;">
@@ -891,6 +911,10 @@ body{background:var(--bg);color:var(--white);font-family:'Noto Sans KR',sans-ser
               <option value="회차변경">회차변경</option>
               <option value="회차변경알림">회차변경알림</option>
               <option value="연락처변경">연락처변경</option>
+              <option value="이름변경">이름변경</option>
+              <option value="직권예약">직권예약</option>
+              <option value="취소완료알림">취소완료알림</option>
+              <option value="리마인드">리마인드(수동)</option>
             </select>
             <button onclick="dismissAllLogs()" style="font-size:var(--fs-xs);padding:5px 10px;background:#2a1a1a;color:#e07b7b;border:1px solid #4a2a2a;border-radius:var(--radius);cursor:pointer;">전체 지우기</button>
             <button onclick="loadLogs()" style="font-size:var(--fs-xs);padding:5px 10px;background:var(--surface);color:var(--gray);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;">새로고침</button>
@@ -934,10 +958,25 @@ function formatPhone(v) {
   if (d.length <= 10) return d.slice(0,3) + '-' + d.slice(3,6) + '-' + d.slice(6);
   return d.slice(0,3) + '-' + d.slice(3,7) + '-' + d.slice(7);
 }
+let toastTimer = null;
 function toast(msg) {
   const t = document.getElementById('toast');
   t.textContent = msg; t.classList.add('show');
-  setTimeout(() => t.classList.remove('show'), 2500);
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), msg.length > 30 ? 4500 : 2500);   // 긴 안내는 좀 더 오래
+}
+/** 화면 가운데 완료 안내 창 (확인을 눌러야 닫힘) */
+function showDone(title, rows, sub, subColor) {
+  const m = document.createElement('div'); m.className = 'done-modal';
+  m.innerHTML = '<div class="box"><div class="ttl">' + escHtml(title) + '</div>'
+    + rows.map(x => '<div class="row">' + escHtml(x) + '</div>').join('')
+    + (sub ? '<div class="sub" style="color:' + (subColor || 'var(--gray)') + '">' + escHtml(sub) + '</div>' : '')
+    + '<button type="button">확인</button></div>';
+  const close = () => m.remove();
+  m.querySelector('button').onclick = close;
+  m.addEventListener('click', e => { if (e.target === m) close(); });
+  document.body.appendChild(m);
+  m.querySelector('button').focus();
 }
 function sessLabel(s) {
   const d = new Date(s.date + 'T00:00:00');
@@ -1266,7 +1305,7 @@ async function sendReminderAll() {
   if (!targets.length) { toast('발송 대상이 없습니다.'); return; }
   if (!confirm(targets.length + '명에게 리마인드를 발송하시겠습니까?')) return;
   const r = await callAPI({ action: 'sendReminderAll', sessionId });
-  toast(r.success ? targets.length + '명에게 발송됐습니다.' : '발송 실패: ' + (r.message || ''));
+  toast(r.success ? (r.count || 0) + ' / ' + targets.length + '명에게 발송됐습니다.' + ((r.count || 0) < targets.length ? ' 실패 원인은 발송 기록에서 확인하세요.' : '') : '발송 실패: ' + (r.message || ''));
 }
 
 // 직권 예약 탭 회차 + 권종 셀렉트 업데이트
@@ -1326,6 +1365,7 @@ async function addManualReservation() {
   const type     = document.getElementById('m-type').value;
   const proof    = document.getElementById('m-proof').checked;
   const onSite   = document.getElementById('m-onsite').checked;
+  const onSiteIssue = document.getElementById('m-onsite-issue').checked;
   const sendAlim = onSite ? false : document.getElementById('m-alim').checked;
 
   const total = parseInt(document.getElementById('m-price').value) || 0;
@@ -1349,17 +1389,28 @@ async function addManualReservation() {
     total: total,
     needProof: proof,
     onSite,
+    onSiteIssue,
     sendAlim,
   });
 
   if (r.success) {
-    toast('직권 예약 완료: ' + r.resNum);
+    const alim = r.alim || '';
+    showDone('예약이 완료됐어요', [
+      '예약번호 ' + r.resNum,
+      name + ' · ' + sessLabel(session),
+      type + ' ' + qty + '매 · ' + (total ? total.toLocaleString() + '원' : '무료')
+        + (onSite ? ' · 현장결제 예정' : '') + (onSiteIssue ? ' · 현장 발권' : ''),
+    ], alim === '성공' ? '모바일 티켓 알림톡을 보냈어요.'
+      : alim.startsWith('실패') ? '알림톡을 보내지 못했어요: ' + alim.replace(/^실패 · /, '') + '\n(발송 로그에서 다시 보낼 수 있어요)'
+      : '알림톡은 보내지 않았어요.',
+      alim.startsWith('실패') ? '#e07b7b' : alim === '성공' ? '#4caf7d' : undefined);
     document.getElementById('m-name').value  = '';
     document.getElementById('m-phone').value = '';
     document.getElementById('m-email').value = '';
     document.getElementById('m-price').value = '0';
     document.getElementById('m-proof').checked = false;
     document.getElementById('m-onsite').checked = false;
+    document.getElementById('m-onsite-issue').checked = false;
     document.getElementById('m-alim').checked = true;
     document.getElementById('m-alim-wrap').style.display = '';
     await loadData();
@@ -1454,7 +1505,9 @@ function buildResCard(r) {
 
   let actions = '';
   const phoneBtn = '<button class="action-btn" data-action="edit-phone" data-rn="' + rn + '">연락처 변경</button>';
-  const priceBtn = '<button class="action-btn" data-action="edit-price" data-rn="' + rn + '">금액 변경</button>';
+  const priceBtn = '<button class="action-btn" data-action="edit-price" data-rn="' + rn + '">금액 변경</button>'
+    + '<button class="action-btn" data-action="edit-name" data-rn="' + rn + '">이름 변경</button>'
+    + '<button class="action-btn" data-action="toggle-issue" data-rn="' + rn + '">' + (r.onSiteIssue ? '🎫 현장 발권 해제' : '🎫 현장 발권 표시') + '</button>';
   if (r.payStatus === '현장결제예정') {
     actions = '<div class="res-actions">'
       + '<button class="action-btn confirm" data-action="pay" data-rn="' + rn + '">💳 입금 확인</button>'
@@ -1488,6 +1541,7 @@ function buildResCard(r) {
     // 취소 상태에만 삭제 버튼 표시
     actions = '<div class="res-actions">'
       + phoneBtn
+      + '<button class="action-btn" data-action="edit-name" data-rn="' + rn + '">이름 변경</button>'
       + '<button class="action-btn danger" data-action="delete" data-rn="' + rn + '" style="border-color:#5a1a1a;color:#c06060;">삭제</button>'
       + '</div>';
   }
@@ -1523,7 +1577,8 @@ function buildResCard(r) {
     +   '<div style="flex:1;min-width:0">'
     +     '<div style="display:flex;align-items:center;flex-wrap:wrap;gap:4px">'
     +       '<span class="res-num-badge">' + (r.resNum||'') + '</span>'
-    +       '<span class="res-name">' + (r.name||'') + '</span>'
+    +       '<span class="res-name">' + escHtml(r.name||'') + '</span>'
+    +       (r.onSiteIssue ? '<span class="request-badge" style="background:#2a1d0f;color:#e0a060;border-color:#5a3d18;">현장발권</span>' : '')
     +       (hasRequest ? '<span class="request-badge">' + reqType + '</span>' : '')
     +     '</div>'
     +     '<div class="res-session">' + (r.session||'') + ' · ' + (r.ticketType||'') + ' ' + (r.quantity||0) + '매</div>'
@@ -1587,6 +1642,8 @@ document.addEventListener('click', function(e) {
   }
   if (action === 'qty-change') changeQuantity(rn);
   if (action === 'edit-price') editPrice(rn);
+  if (action === 'edit-name')  editName(rn);
+  if (action === 'toggle-issue') toggleOnSiteIssue(rn);
   // 신청 처리 버튼
   if (action === 'process-change')     processChangeRequest(rn);
   if (action === 'process-cancel')     processCancelRequest(rn);
@@ -1594,6 +1651,28 @@ document.addEventListener('click', function(e) {
   if (action === 'dismiss')            dismissRequest(rn);
   if (action === 'edit-phone')         editPhone(rn);
 });
+
+async function editName(rn) {
+  const r = reservations.find(x => x.resNum === rn);
+  if (!r) return;
+  const input = prompt(`[${r.resNum}] 새 예약자 이름을 입력하세요\n현재: ${r.name}\n(알림톡은 보내지 않아요. 취소 페이지 '이름으로 찾기'는 새 이름으로 찾아져요.)`, r.name || '');
+  if (input === null) return;
+  const name = input.trim();
+  if (!name) { toast('이름을 입력해 주세요.'); return; }
+  if (name === r.name) { toast('현재 이름과 같아요.'); return; }
+  const result = await callAPI({ action: 'changeName', resNum: rn, name });
+  if (result.success) { r.name = name; renderReservations(); toast('이름을 바꿨어요.'); }
+  else toast('변경 실패: ' + (result.message || '오류'));
+}
+
+async function toggleOnSiteIssue(rn) {
+  const r = reservations.find(x => x.resNum === rn);
+  if (!r) return;
+  const on = !r.onSiteIssue;
+  const result = await callAPI({ action: 'setOnSiteIssue', resNum: rn, on });
+  if (result.success) { r.onSiteIssue = on; renderReservations(); toast(on ? '현장 발권으로 표시했어요.' : '현장 발권 표시를 껐어요.'); }
+  else toast('변경 실패: ' + (result.message || '오류'));
+}
 
 async function editPrice(rn) {
   const r = reservations.find(x => x.resNum === rn);
@@ -2308,6 +2387,25 @@ async function loadLogs() {
   }
 }
 
+// 발송 기록 종류 → 다시 보낼 알림톡 (api/admin.js 'resendAlim')
+const RESEND_KIND = {
+  '예약확인': 'reservation',
+  '티켓발송': 'ticket', '티켓재발송': 'ticket', '직권예약': 'ticket',
+  '회차변경': 'change', '인원변경': 'change', '변경알림재발송': 'change', '변경완료알림': 'change',
+  '취소완료알림': 'cancel',
+  '리마인드': 'reminder', '리마인드(회차 전체)': 'reminder', '당일리마인드(자동)': 'reminder',
+};
+const RESEND_LABEL = { reservation: '예약 접수(입금 안내)', ticket: '모바일 티켓', change: '변경 완료', cancel: '취소 완료', reminder: '리마인드' };
+async function resendFromLog(resNum, kind, type) {
+  const r = reservations.find(x => x.resNum === resNum);
+  const who = r ? `${r.name} (${r.phone || '연락처 없음'})` : resNum;
+  if (!confirm(`${who}에게 '${RESEND_LABEL[kind]}' 알림톡을 다시 보낼까요?`)) return;
+  const res = await callAPI({ action: 'resendAlim', resNum, kind });
+  if (!res.success) { toast('재발송 실패: ' + (res.message || '오류')); return; }
+  toast(res.sent ? '다시 보냈어요.' : '재발송 실패: ' + String(res.result || '').replace(/^실패 · /, ''));
+  loadLogs();
+}
+
 function renderLogs() {
   const dismissed = getDismissed();
   const filter = document.getElementById('log-filter').value;
@@ -2321,10 +2419,17 @@ function renderLogs() {
     '인원변경':         { bg:'#1e1a0f', color:'#fb923c', border:'#3a2e10' },
     '회차변경':         { bg:'#1e1a0f', color:'#fb923c', border:'#3a2e10' },
     '연락처변경':       { bg:'#1e1a0f', color:'#fb923c', border:'#3a2e10' },
+    '이름변경':         { bg:'#1e1a0f', color:'#fb923c', border:'#3a2e10' },
+    '직권예약':         { bg:'#0f2d1f', color:'#4ade80', border:'#1a4a30' },
+    '직권예약(현장결제)':{ bg:'#0d1f38', color:'#60a5fa', border:'#1e3a5f' },
+    '취소완료알림':     { bg:'#2a1414', color:'#f87171', border:'#4a2020' },
+    '변경완료알림':     { bg:'#1e1c0f', color:'#facc15', border:'#3a3010' },
+    '리마인드':         { bg:'#0f2d2a', color:'#2dd4bf', border:'#1a4a45' },
+    '리마인드(회차 전체)':{ bg:'#0f2d2a', color:'#2dd4bf', border:'#1a4a45' },
   };
   const visible = allLogs.filter(log => {
     if (dismissed.has(logId(log))) return false;
-    if (filter !== 'all' && log.type !== filter) return false;
+    if (filter !== 'all' && log.type !== filter && log.type !== filter + '(재발송)') return false;
     return true;
   });
   const el = document.getElementById('log-list');
@@ -2334,17 +2439,20 @@ function renderLogs() {
   }
   el.innerHTML = visible.map(log => {
     const id  = logId(log);
-    const st  = typeStyle[log.type] || { bg:'var(--surface)', color:'var(--gray)', border:'var(--border)' };
+    const baseType = String(log.type || '').replace(/\(재발송\)$/, '');
+    const st  = typeStyle[log.type] || typeStyle[baseType] || { bg:'var(--surface)', color:'var(--gray)', border:'var(--border)' };
+    const kind = RESEND_KIND[baseType];
     const dt  = log.ts ? new Date(log.ts).toLocaleString('ko-KR', { month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit' }) : '-';
     const ok  = log.result && (log.result === '성공' || log.result === '완료' || log.result.includes('· 성공'));
-    const fail= log.result === '실패' || (log.result && log.result.includes('· 실패'));
+    const fail= log.result && (log.result.startsWith('실패') || log.result.includes('· 실패'));
     return `<div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 14px;display:flex;align-items:center;gap:12px;">
-      <span style="background:${st.bg};color:${st.color};border:1px solid ${st.border};border-radius:4px;padding:3px 8px;font-size:10px;font-weight:600;white-space:nowrap;">${log.type||'-'}</span>
+      <span style="background:${st.bg};color:${st.color};border:1px solid ${st.border};border-radius:4px;padding:3px 8px;font-size:10px;font-weight:600;white-space:nowrap;">${escHtml(log.type||'-')}</span>
       <div style="flex:1;min-width:0;">
-        <div style="font-size:var(--fs-sm);font-weight:500;">${log.name||'-'} <span style="color:var(--gray);font-weight:400;font-size:var(--fs-xs);">${log.phone||''}</span></div>
+        <div style="font-size:var(--fs-sm);font-weight:500;">${escHtml(log.name||'-')} <span style="color:var(--gray);font-weight:400;font-size:var(--fs-xs);">${escHtml(log.phone||'')}</span></div>
         <div style="font-size:var(--fs-xs);color:var(--gray);margin-top:2px;">${log.resNum||'-'} · ${dt}</div>
       </div>
-      ${log.result ? `<span style="font-size:11px;font-weight:600;color:${ok?'#4caf7d':fail?'#e07b7b':'var(--gray)'};">${log.result}</span>` : ''}
+      ${log.result ? `<span style="font-size:11px;font-weight:600;color:${ok?'#4caf7d':fail?'#e07b7b':'var(--gray)'};">${escHtml(log.result)}</span>` : ''}
+      ${kind && log.resNum ? `<button onclick="resendFromLog('${escHtml(log.resNum)}','${kind}','${escHtml(baseType)}')" style="font-size:11px;padding:3px 8px;background:#1a1a12;color:var(--gold);border:1px solid #3a3010;border-radius:4px;cursor:pointer;white-space:nowrap;" title="이 문자를 다시 보내기">재발송</button>` : ''}
       <button onclick="dismissLog('${id}')" style="background:none;border:none;color:var(--gray);font-size:16px;cursor:pointer;padding:0 2px;line-height:1;" title="지우기">×</button>
     </div>`;
   }).join('');

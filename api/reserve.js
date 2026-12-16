@@ -3,7 +3,7 @@
 
 import { perfDb, resolvePid, allocateResNum, listPerformances } from '../lib/db.js';
 import { perfBookingStatus, STATUS_MESSAGE } from '../lib/booking-status.js';
-import { sendReservationAlimtalk } from '../lib/alimtalk.js';
+import { sendReservationAlimtalk, alimResult } from '../lib/alimtalk.js';
 
 export default async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -90,7 +90,7 @@ export default async function handler(req, res) {
   }
 
   try {
-    await db.addLog({ resNum, name, phone, type: '예약확인', result: sent ? '성공' : '실패' });
+    await db.addLog({ resNum, name, phone, type: '예약확인', result: alimResult(sent, phone) });
   } catch(logErr) {}
 
   return res.status(200).json({ success: true, resNum, pid });

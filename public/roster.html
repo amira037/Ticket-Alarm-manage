@@ -191,6 +191,7 @@ function App() {
           checked_in_at:r.checkedInAt,
           payStatus:    r.payStatus,
           unitPrice:    r.unitPrice  || 0,
+          onSiteIssue:  !!r.onSiteIssue,   // 현장 발권 요청 (예매 관리자 직권 예약에서 체크)
         });
       });
       setData(grouped);
@@ -862,6 +863,7 @@ function App() {
                       <td style={{padding:"9px 12px",fontWeight:600,color:r.cancelled?"#9ca3af":"",textDecoration:r.cancelled?"line-through":"",whiteSpace:"nowrap"}}>
                         {r.name}
                         {r.payStatus==='현장결제예정'&&<span style={{fontSize:10,marginLeft:4,color:"#1d4ed8",background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:4,padding:"0 4px"}}>현장</span>}
+                        {r.onSiteIssue&&!r.cancelled&&<span title="현장에서 티켓을 발권해 주세요" style={{fontSize:10,marginLeft:4,color:"#b45309",background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:4,padding:"0 4px",fontWeight:700}}>현장발권</span>}
                       </td>
                       <td style={{padding:"9px 12px",color:"#6b7280",whiteSpace:"nowrap"}}>{r.phone}</td>
                       <td style={{padding:"9px 12px"}}>

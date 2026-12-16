@@ -3,7 +3,7 @@
 // vercel.json → "crons": [{ "path": "/api/cron-reminder", "schedule": "0 0 * * *" }]
 
 import { perfDb, listPerformances } from '../lib/db.js';
-import { sendReminderAlimtalk } from '../lib/alimtalk.js';
+import { sendReminderAlimtalk, alimResult } from '../lib/alimtalk.js';
 
 export default async function handler(req, res) {
   // Vercel Cron 인증 (CRON_SECRET 환경변수)
@@ -61,7 +61,7 @@ export default async function handler(req, res) {
           });
 
           if (ok) sent++; else failed++;
-          await db.addLog({ resNum: r.resNum, name: r.name, phone: r.phone, type: '당일리마인드(자동)', result: ok ? '성공' : '실패' });
+          await db.addLog({ resNum: r.resNum, name: r.name, phone: r.phone, type: '당일리마인드(자동)', result: alimResult(ok, r.phone) });
 
           // 솔라피 속도 제한 대응
           await new Promise(resolve => setTimeout(resolve, 500));

@@ -6,7 +6,7 @@ import {
   listPerformances, getDefaultPid, setDefaultPid, createPerformance, setPerformanceArchived,
   emptyPerformance,
 } from '../lib/db.js';
-import { sendTicketAlimtalk, sendReminderAlimtalk, sendChangeCompleteAlimtalk, sendCancelCompleteAlimtalk } from '../lib/alimtalk.js';
+import { sendTicketAlimtalk, sendReminderAlimtalk, sendChangeCompleteAlimtalk, sendCancelCompleteAlimtalk, sendReservationAlimtalk, alimResult } from '../lib/alimtalk.js';
 
 const ADMIN_KEY = process.env.ADMIN_KEY || 'bluebline2025';
 
@@ -95,7 +95,7 @@ export default async function handler(req, res) {
     const perf      = await db.getPerformance();
     const ticketUrl = generateTicketUrl(resNum, reservation, perf);
 
-    let sent = false;
+    let sent = false, sendErr = '';
     try {
       sent = await sendTicketAlimtalk({
         customText:   perf.tpl02     || '',
@@ -112,8 +112,9 @@ export default async function handler(req, res) {
       });
     } catch(alimErr) {
       console.error('티켓 알림톡 오류 (입금확인은 완료됨):', alimErr.message);
+      sendErr = '실패 · 오류: ' + alimErr.message;
     }
-    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '티켓발송', result: sent ? '성공' : '실패' }); } catch(e) {}
+    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '티켓발송', result: sendErr || alimResult(sent, reservation.phone) }); } catch(e) {}
     return res.status(200).json({ success: true, ticketUrl });
   }
 
@@ -134,7 +135,7 @@ export default async function handler(req, res) {
     if (!silent && reservation.phone) {
       try {
         const perf = await db.getPerformance();
-        await sendCancelCompleteAlimtalk({
+        const ok = await sendCancelCompleteAlimtalk({
           customText:   perf.tpl05     || '',
           templateCode: perf.tplCode05 || '',
           name:    reservation.name,
@@ -143,7 +144,11 @@ export default async function handler(req, res) {
           session: reservation.session,
           perfName: perf.name || '공연',
         });
-      } catch(e) { console.error('취소 완료 알림 오류:', e.message); }
+        try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '취소완료알림', result: alimResult(ok, reservation.phone) }); } catch(e) {}
+      } catch(e) {
+        console.error('취소 완료 알림 오류:', e.message);
+        try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '취소완료알림', result: '실패 · 오류: ' + e.message }); } catch(_) {}
+      }
     }
 
     return res.status(200).json({ success: true });
@@ -170,7 +175,7 @@ export default async function handler(req, res) {
         perfName: perf.name || '공연',
       });
     } catch(e) { console.error('변경 알림 재발송 오류:', e.message); }
-    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '변경알림재발송', result: sent ? '성공' : '실패' }); } catch(e) {}
+    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '변경알림재발송', result: alimResult(sent, reservation.phone) }); } catch(e) {}
     return res.status(200).json({ success: true, sent });
   }
 
@@ -189,6 +194,7 @@ export default async function handler(req, res) {
     console.log('[RESEND DEBUG] ticketUrl:', ticketUrl);
     console.log('[RESEND DEBUG] sendTicketAlimtalk 타입:', typeof sendTicketAlimtalk);
 
+    let resent = false, resendErr = '';
     try {
       const result = await sendTicketAlimtalk({
         customText:   perf.tpl02     || '',
@@ -204,12 +210,15 @@ export default async function handler(req, res) {
         ticketUrl,
       });
       console.log('[RESEND DEBUG] 발송 결과:', result);
+      resent = !!result;
     } catch(alimErr) {
       console.error('[RESEND DEBUG] ❌ 예외:', alimErr.message);
       console.error('[RESEND DEBUG] 스택:', alimErr.stack);
+      resendErr = '실패 · 오류: ' + alimErr.message;
     }
-    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '티켓재발송', result: '성공' }); } catch(e) {}
-    return res.status(200).json({ success: true });
+    const resendResult = resendErr || alimResult(resent, reservation.phone);
+    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '티켓재발송', result: resendResult }); } catch(e) {}
+    return res.status(200).json({ success: true, sent: resent, result: resendResult });
   }
 
   // ── 입장 처리 ────────────────────────────────────────────
@@ -299,7 +308,7 @@ export default async function handler(req, res) {
 
   // ── 직권 예약 추가 ──────────────────────────────────────────
   if (action === 'addManualReservation') {
-    const { name, phone, email, sessionId, sessionLabel, ticketType, quantity, unitPrice, total, needProof, sendAlim, onSite } = payload;
+    const { name, phone, email, sessionId, sessionLabel, ticketType, quantity, unitPrice, total, needProof, sendAlim, onSite, onSiteIssue } = payload;
     if (!name || !sessionId)
       return res.status(400).json({ success: false, message: '이름과 회차는 필수입니다.' });
 
@@ -313,6 +322,7 @@ export default async function handler(req, res) {
       ticketType: ticketType||'초대권', quantity: quantity||1,
       unitPrice: unitPrice||0, total: total||0,
       needProof: needProof||false,
+      onSiteIssue: !!onSiteIssue,   // 현장 발권 요청 (인원부에 배지)
       payStatus:  onSite ? '현장결제예정' : '입금확인',
       ticketSent: false, checkedIn: false,
       source: '직접',
@@ -324,12 +334,13 @@ export default async function handler(req, res) {
     await db.addReservation(reservation);
     await db.incrementBooked(sessionId, quantity||1);
 
-    // 알림톡 발송: 현장결제예정이면 발송하지 않음
+    // 알림톡 발송: 현장결제예정이면 발송하지 않음 (결과는 발송 기록에)
+    let manualLog = sendAlim && !onSite ? (phone ? '' : '실패 · 연락처 없음') : '보내지 않음';
     if (sendAlim && phone && !onSite) {
       try {
         const perf = await db.getPerformance();
         const ticketUrl = generateTicketUrl(resNum, reservation, perf);
-        await sendTicketAlimtalk({
+        const ok = await sendTicketAlimtalk({
           customText:   perf.tpl02     || '',
           btn1Name:     perf.tplBtn02_1 || '',
           templateCode: perf.tplCode02 || '',
@@ -340,10 +351,12 @@ export default async function handler(req, res) {
           perfName: perf.name||'공연',
           ticketUrl,
         });
-      } catch(e) { console.error('직권 등록 알림톡 오류:', e.message); }
+        manualLog = alimResult(ok, phone);
+      } catch(e) { console.error('직권 등록 알림톡 오류:', e.message); manualLog = '실패 · 오류: ' + e.message; }
     }
+    try { await db.addLog({ resNum, name, phone, type: '직권예약' + (onSite ? '(현장결제)' : ''), result: manualLog }); } catch(e) {}
 
-    return res.status(200).json({ success: true, resNum });
+    return res.status(200).json({ success: true, resNum, alim: manualLog });
   }
 
   // ── 개별 리마인드 발송 ───────────────────────────────────────
@@ -358,8 +371,9 @@ export default async function handler(req, res) {
     const base = (process.env.TICKET_BASE_URL || 'https://ticket-alarm-manage.vercel.app/ticket.html').replace('/ticket.html', '');
     const ticketUrl = base + '/ticket.html?res=' + encodeURIComponent(resNum);
 
+    let remResult;
     try {
-      await sendReminderAlimtalk({
+      const ok = await sendReminderAlimtalk({
         customText:   perf.tpl03     || '',
         btn1Name:     perf.tplBtn03_1 || '',
         templateCode: perf.tplCode03 || '',
@@ -370,9 +384,11 @@ export default async function handler(req, res) {
         perfName: perf.name || '공연',
         ticketUrl,
       });
-    } catch(e) { console.error('리마인드 오류:', e.message); }
+      remResult = alimResult(ok, reservation.phone);
+    } catch(e) { console.error('리마인드 오류:', e.message); remResult = '실패 · 오류: ' + e.message; }
+    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '리마인드', result: remResult }); } catch(e) {}
 
-    return res.status(200).json({ success: true });
+    return res.status(200).json({ success: true, result: remResult });
   }
 
   // ── 회차 전체 리마인드 발송 ──────────────────────────────────
@@ -389,7 +405,7 @@ export default async function handler(req, res) {
     for (const r of targets) {
       try {
         const ticketUrl = base + '/ticket.html?res=' + encodeURIComponent(r.resNum);
-        await sendReminderAlimtalk({
+        const ok = await sendReminderAlimtalk({
           customText:   perf.tpl03     || '',
           btn1Name:     perf.tplBtn03_1 || '',
           templateCode: perf.tplCode03 || '',
@@ -400,7 +416,8 @@ export default async function handler(req, res) {
           perfName: perf.name || '공연',
           ticketUrl,
         });
-        count++;
+        if (ok) count++;
+        try { await db.addLog({ resNum: r.resNum, name: r.name, phone: r.phone, type: '리마인드(회차 전체)', result: alimResult(ok, r.phone) }); } catch(e) {}
         // 발송 간격 0.5초 (솔라피 속도 제한)
         await new Promise(resolve => setTimeout(resolve, 500));
       } catch(e) { console.error('리마인드 오류:', r.resNum, e.message); }
@@ -462,7 +479,7 @@ export default async function handler(req, res) {
         console.error('변경완료 알림 오류(인원):', e.message);
       }
     }
-    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '인원변경', result: `${reservation.quantity}→${qty}매 · ${reservation.phone ? (alimSent ? '성공' : '실패') : '-'}` }); } catch(e) {}
+    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '인원변경', result: `${reservation.quantity}→${qty}매 · ${reservation.phone ? alimResult(alimSent, reservation.phone) : '-'}` }); } catch(e) {}
 
     return res.status(200).json({ success: true });
   }
@@ -509,7 +526,7 @@ export default async function handler(req, res) {
         console.error('변경완료 알림 오류(회차):', e.message);
       }
     }
-    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '회차변경', result: `${reservation.session}→${newSessionLabel} · ${reservation.phone ? (alimSentSession ? '성공' : '실패') : '-'}` }); } catch(e) {}
+    try { await db.addLog({ resNum, name: reservation.name, phone: reservation.phone, type: '회차변경', result: `${reservation.session}→${newSessionLabel} · ${reservation.phone ? alimResult(alimSentSession, reservation.phone) : '-'}` }); } catch(e) {}
 
     return res.status(200).json({ success: true });
   }
@@ -666,6 +683,62 @@ export default async function handler(req, res) {
     if (r.quantity !== quantity) changes.push(`${r.quantity}→${quantity}매`);
     if (r.total !== total) changes.push(`${r.total}→${total}원`);
     try { if (changes.length) await db.addLog({ resNum, name: next.name, phone: next.phone, type: '인원부 수정', result: changes.join(', ') }); } catch(e) {}
+    return res.status(200).json({ success: true });
+  }
+
+  // ── 발송 기록에서 알림톡 다시 보내기 ─────────────────────
+  // kind: reservation(예약 접수·입금 안내) / ticket(티켓) / change(변경 완료) / cancel(취소 완료) / reminder(리마인드)
+  if (action === 'resendAlim') {
+    const { resNum, kind } = payload;
+    const r = await db.findReservation(resNum);
+    if (!r) return res.status(404).json({ success: false, message: '예약을 찾을 수 없습니다.' });
+    if (!r.phone || r.phone === '-') return res.status(400).json({ success: false, message: '연락처가 없는 예약이에요.' });
+    const perf = await db.getPerformance();
+    const base = (process.env.TICKET_BASE_URL || 'https://ticket-alarm-manage.vercel.app/ticket.html').replace('/ticket.html', '');
+    const common = { name: r.name, phone: r.phone, resNum, session: r.session, perfName: perf.name || '공연' };
+    const LABEL = { reservation: '예약확인', ticket: '티켓발송', change: '변경완료알림', cancel: '취소완료알림', reminder: '리마인드' };
+    if (!LABEL[kind]) return res.status(400).json({ success: false, message: '다시 보낼 수 없는 기록이에요.' });
+    let ok = false, result;
+    try {
+      if (kind === 'reservation') ok = await sendReservationAlimtalk({ ...common,
+        customText: perf.tpl01 || '', btn1Name: perf.tplBtn01_1 || '', btn2Name: perf.tplBtn01_2 || '', templateCode: perf.tplCode01 || '',
+        ticketType: r.ticketType, quantity: r.quantity, total: r.total,
+        account: perf.account || '', accountHolder: perf.accountHolder || '', kakaopayLink: perf.kakaopayLink || '',
+        cancelUrl: base + '/cancel.html' });
+      if (kind === 'ticket') ok = await sendTicketAlimtalk({ ...common,
+        customText: perf.tpl02 || '', btn1Name: perf.tplBtn02_1 || '', templateCode: perf.tplCode02 || '',
+        quantity: r.quantity, needProof: r.needProof, ticketUrl: generateTicketUrl(resNum, r, perf) });
+      if (kind === 'change') ok = await sendChangeCompleteAlimtalk({ ...common,
+        customText: perf.tpl04 || '', btn1Name: perf.tplBtn04_1 || '', templateCode: perf.tplCode04 || '', quantity: r.quantity });
+      if (kind === 'cancel') ok = await sendCancelCompleteAlimtalk({ ...common,
+        customText: perf.tpl05 || '', templateCode: perf.tplCode05 || '' });
+      if (kind === 'reminder') ok = await sendReminderAlimtalk({ ...common,
+        customText: perf.tpl03 || '', btn1Name: perf.tplBtn03_1 || '', templateCode: perf.tplCode03 || '',
+        ticketUrl: base + '/ticket.html?res=' + encodeURIComponent(resNum) });
+      result = alimResult(ok, r.phone);
+    } catch(e) { result = '실패 · 오류: ' + e.message; }
+    try { await db.addLog({ resNum, name: r.name, phone: r.phone, type: LABEL[kind] + '(재발송)', result }); } catch(e) {}
+    return res.status(200).json({ success: true, sent: ok, result });
+  }
+
+  // ── 예약자 이름 변경 (알림톡 없음, 기록 남김) ─────────────
+  if (action === 'changeName') {
+    const { resNum } = payload;
+    const name = String(payload.name || '').trim();
+    if (!name) return res.status(400).json({ success: false, message: '이름을 입력해 주세요.' });
+    const r = await db.findReservation(resNum);
+    if (!r) return res.status(404).json({ success: false, message: '예약을 찾을 수 없습니다.' });
+    await db.updateReservation(resNum, { name });
+    try { await db.addLog({ resNum, name, phone: r.phone, type: '이름변경', result: `${r.name}→${name}` }); } catch(e) {}
+    return res.status(200).json({ success: true });
+  }
+
+  // ── 현장 발권 요청 표시 켜기/끄기 ─────────────────────────
+  if (action === 'setOnSiteIssue') {
+    const { resNum } = payload;
+    const r = await db.findReservation(resNum);
+    if (!r) return res.status(404).json({ success: false, message: '예약을 찾을 수 없습니다.' });
+    await db.updateReservation(resNum, { onSiteIssue: !!payload.on });
     return res.status(200).json({ success: true });
   }
 
