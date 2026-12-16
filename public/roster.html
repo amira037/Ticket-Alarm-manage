@@ -389,14 +389,15 @@ function App() {
     return null;
   };
 
+  // 1매 가격 → 권종 (인터파크 엑셀엔 권종이 없어서 가격으로 짐작).
+  // 이 공연의 권종 설정(관리자 → 할인 프리셋)에서 같은 가격을 찾는다. 같은 가격이 여럿이면 목록에서 앞에 있는 것.
   const guessType = (amt) => {
-    if (amt===0)     return "초대권";
-    if (amt===30000) return "일반";
-    if (amt===27000) return "삼일로창고극장 맴버쉽 할인";
-    if (amt===24000) return "페스티벌 패키지 할인";
-    if (amt===21000) return "장애인 할인";
-    if (amt===15000) return "예술인패스";
-    return "일반";
+    const list   = presets.filter(p => p.active !== false);
+    const byPrice = arr => arr.find(p => Number(p.price) === amt);
+    const hit = byPrice(list) || byPrice(presets);
+    if (hit) return hit.name;
+    if (amt === 0) return "초대권";
+    return (list[0] || presets[0])?.name || "일반";   // 맞는 가격이 없으면 기본 권종
   };
 
   // ── 파서 ─────────────────────────────────────────────────
@@ -456,7 +457,7 @@ function App() {
           toUpsert.push({ ...existing, cancelled: true });
           cancelledList.push(name + " (취소)");
         } else if (!existing && showId) {
-          toUpsert.push({ id, show_id:showId, name, phone, type:typeLabel||"예술인패스", qty, amount, source, cancelled:true });
+          toUpsert.push({ id, show_id:showId, name, phone, type:typeLabel||(presets[0]?.name||"일반"), qty, amount, source, cancelled:true });
           cancelledList.push(name + " (취소기록추가)");
         } else if (existing && existing.cancelled) {
           skipped.push(name + " (이미취소)");
@@ -502,6 +503,8 @@ function App() {
         if (existing) {
           let changed = false;
           const updates = { ...existing };
+          // 인터파크 권종은 가격으로 짐작한 것 → 손으로 고친 권종이 이 공연 권종이고 가격도 맞으면 그대로 둔다
+          if (isInterpark && presets.some(p => p.name === existing.type && Number(p.price) === Math.round(amount / (qty || 1)))) typeLabel = existing.type;
           if (existing.qty    !== qty)                       { updates.qty    = qty;       changed = true; }
           if (existing.amount !== amount)                    { updates.amount = amount;    changed = true; }
           if (existing.type   !== typeLabel && typeLabel)    { updates.type   = typeLabel; changed = true; }
