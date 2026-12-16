@@ -632,6 +632,43 @@ export default async function handler(req, res) {
     return res.status(200).json({ success: true });
   }
 
+  // ── 인원부에서 네이버·인터파크 예약 손으로 고치기 (이름·연락처·권종·매수·금액, 알림톡 없음) ──
+  if (action === 'editReservation') {
+    const { resNum } = payload;
+    const r = await db.findReservation(resNum);
+    if (!r) return res.status(404).json({ success: false, message: '예약을 찾을 수 없습니다.' });
+    // 외부 판매처(네이버·인터파크)에서 가져온 예약만 — 우리 시스템 예약은 예매 관리자에서 고친다
+    if (r.source !== '네이버' && r.source !== '인터파크')
+      return res.status(400).json({ success: false, message: '우리 예매 시스템 예약은 예매 관리자에서 고쳐 주세요.' });
+    const name = String(payload.name ?? r.name).trim();
+    if (!name) return res.status(400).json({ success: false, message: '이름을 입력해 주세요.' });
+    const quantity = parseInt(payload.quantity ?? r.quantity);
+    const total    = parseInt(payload.total ?? r.total);
+    if (!quantity || quantity < 1) return res.status(400).json({ success: false, message: '매수는 1 이상이어야 합니다.' });
+    if (isNaN(total) || total < 0)  return res.status(400).json({ success: false, message: '올바른 금액을 입력해 주세요.' });
+    const next = {
+      name,
+      phone:      (String(payload.phone ?? '').trim()) || (r.phone === '-' ? '-' : ''),   // 비우면 '-'였던 건 '-' 그대로
+      ticketType: String(payload.ticketType ?? r.ticketType ?? '').trim() || r.ticketType,
+      quantity, total, unitPrice: Math.round(total / quantity),
+    };
+    // 매수가 바뀌면 회차 판매 수도 맞춘다 (취소된 예약은 제외)
+    const diff = quantity - (r.quantity || 0);
+    if (diff && !String(r.payStatus || '').includes('취소') && r.sessionId) {
+      if (diff > 0) await db.incrementBooked(r.sessionId, diff); else await db.decrementBooked(r.sessionId, -diff);
+    }
+    await db.updateReservation(resNum, next);
+    const changes = [];
+    if (r.name !== next.name) changes.push(`이름 ${r.name}→${next.name}`);
+    const ph = v => (v && v !== '-' ? v : '');
+    if (ph(r.phone) !== ph(next.phone)) changes.push(`연락처 ${r.phone || '-'}→${next.phone || '-'}`);
+    if (r.ticketType !== next.ticketType) changes.push(`권종 ${r.ticketType}→${next.ticketType}`);
+    if (r.quantity !== quantity) changes.push(`${r.quantity}→${quantity}매`);
+    if (r.total !== total) changes.push(`${r.total}→${total}원`);
+    try { if (changes.length) await db.addLog({ resNum, name: next.name, phone: next.phone, type: '인원부 수정', result: changes.join(', ') }); } catch(e) {}
+    return res.status(200).json({ success: true });
+  }
+
   if (action === 'updatePhone') {
     const { resNum, phone } = payload;
     const reservation = await db.findReservation(resNum);

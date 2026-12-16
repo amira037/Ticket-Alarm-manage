@@ -131,6 +131,7 @@ function App() {
   const [syncStatus, setSyncStatus]   = useState("idle");
   const [showSettings, setShowSettings]       = useState(false);
   const [showAddModal, setShowAddModal]       = useState(false);
+  const [editRow, setEditRow]                 = useState(null);   // 손으로 고치는 중인 예약
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText]   = useState("");
   const [importResult, setImportResult] = useState(null);
@@ -349,6 +350,27 @@ function App() {
       setNewRow({name:"",phone:"",type:"",qty:1,amount:0,source:"직접",onSite:false,sendAlim:false});
       fetchAll(adminKey);
     } catch(e) { setSyncStatus("error"); alert("예약 추가 실패: " + e.message); }
+  };
+
+  // ── 예약 손으로 고치기 (알림톡 없음) ──────────────────────
+  const saveEdit = async () => {
+    const e = editRow; if (!e) return;
+    if (!e.name.trim()) { alert('이름을 입력해 주세요.'); return; }
+    setSyncStatus("syncing");
+    try {
+      await apiPost({ action: 'editReservation', resNum: e.id, name: e.name.trim(), phone: e.phone === '-' ? '' : e.phone.trim(),
+                      ticketType: e.type, quantity: e.qty, total: e.amount });
+      setSyncStatus("ok");
+      setData(d => {
+        const nd = { ...d };
+        Object.keys(nd).forEach(sid => {
+          nd[sid] = nd[sid].map(x => x.id === e.id ? { ...x, name: e.name.trim(), phone: e.phone || '-', type: e.type, qty: e.qty, amount: e.amount,
+                                                         unitPrice: Math.round(e.amount / (e.qty || 1)) } : x);
+        });
+        return nd;
+      });
+      setEditRow(null);
+    } catch(err) { setSyncStatus("error"); alert("수정 실패: " + err.message); }
   };
 
   // ── 예약 삭제 (취소된 건만) ──────────────────────────────
@@ -884,8 +906,14 @@ function App() {
                           </button>
                         )}
                       </td>
-                      {/* 취소 / 삭제 */}
-                      <td style={{padding:"9px 12px"}}>
+                      {/* 수정 / 취소 / 삭제 */}
+                      <td style={{padding:"9px 12px",whiteSpace:"nowrap"}}>
+                        {!r.cancelled && (r.source === '네이버' || r.source === '인터파크') && (
+                          <button onClick={()=>setEditRow({ ...r, phone: r.phone === '-' ? '' : r.phone, orig: r })} title="이 예약 고치기"
+                            style={{color:"#475569",border:"1px solid #e5e7eb",background:"#fff",borderRadius:6,padding:"3px 8px",fontSize:11,cursor:"pointer",marginRight:4}}>
+                            수정
+                          </button>
+                        )}
                         {r.payStatus === '현장결제예정' && !r.cancelled && (
                           <button onClick={()=>cancelOnSite(r)}
                             style={{color:"#c2410c",border:"1px solid #fed7aa",background:"#fff7ed",borderRadius:6,padding:"3px 8px",fontSize:11,cursor:"pointer",fontWeight:600,whiteSpace:"nowrap"}}>
@@ -949,6 +977,42 @@ function App() {
           setShowSettings(false);
         }}
         onClose={()=>setShowSettings(false)}/>}
+
+      {/* 예약 수정 모달 */}
+      {editRow && (() => {
+        const e = editRow;
+        const setE = f => setEditRow(p => ({ ...p, ...f }));
+        const priceOf = t => presets.find(p => p.name === t);
+        const IN = {width:"100%",border:"1px solid #d1d5db",borderRadius:6,padding:"7px 10px",fontSize:13};
+        const L = {fontSize:12,color:"#6b7280",marginBottom:4};
+        const typeList = allTypePresets.some(p => p.name === e.type) ? allTypePresets : [{ name: e.type, active: true }, ...allTypePresets];
+        return (
+        <div style={{position:"fixed",inset:0,background:"#0008",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100}}>
+          <div style={{background:"#fff",borderRadius:12,padding:24,width:380,boxShadow:"0 8px 32px #0003",maxHeight:"90vh",overflowY:"auto"}}>
+            <div style={{fontWeight:700,fontSize:16,marginBottom:4}}>예약 수정</div>
+            <div style={{fontSize:12,color:"#9ca3af",marginBottom:16}}>{e.id} · {e.source}</div>
+            <div style={{marginBottom:12}}><div style={L}>예매자 이름 *</div>
+              <input value={e.name} onChange={ev=>setE({name:ev.target.value})} style={IN}/></div>
+            <div style={{marginBottom:12}}><div style={L}>연락처</div>
+              <input value={e.phone} onChange={ev=>setE({phone:formatPhone(ev.target.value)})} placeholder="010-0000-0000" inputMode="numeric" style={IN}/></div>
+            <div style={{marginBottom:12}}><div style={L}>권종</div>
+              <select value={e.type} onChange={ev=>{ const t = ev.target.value; const p = priceOf(t); setE({ type: t, amount: p ? (p.price||0) * e.qty : e.amount }); }} style={IN}>
+                {typeList.map(p => <option key={p.name} value={p.name}>{p.name}{p.price !== undefined ? ` (${p.price ? p.price.toLocaleString()+'원' : '무료'})` : ''}{p.active === false ? ' · 비활성' : ''}</option>)}
+              </select></div>
+            <div style={{marginBottom:12}}><div style={L}>매수</div>
+              <NumInput value={e.qty} min={1} onChange={v=>{ const p = priceOf(e.type); setE({ qty: v, amount: p ? (p.price||0) * v : e.amount }); }} style={IN}/></div>
+            <div style={{marginBottom:12}}><div style={L}>결제금액 (원) <span style={{fontSize:11,color:"#9ca3af"}}>— 권종·매수를 바꾸면 자동 계산, 직접 고쳐도 돼요</span></div>
+              <NumInput value={e.amount} onChange={v=>setE({amount:v})} style={IN}/></div>
+            <div style={{fontSize:11,color:"#9ca3af",marginBottom:16,lineHeight:1.6}}>
+              알림톡은 보내지 않아요.<br/>※ 나중에 {e.source} 목록을 다시 붙여넣으면 그쪽 값으로 다시 바뀔 수 있어요.
+            </div>
+            <div style={{display:"flex",gap:8}}>
+              <button onClick={saveEdit} style={{flex:1,background:"#1e293b",color:"#fff",border:"none",borderRadius:8,padding:10,fontWeight:700,cursor:"pointer"}}>저장</button>
+              <button onClick={()=>setEditRow(null)} style={{flex:1,background:"#f3f4f6",color:"#1e293b",border:"none",borderRadius:8,padding:10,cursor:"pointer"}}>취소</button>
+            </div>
+          </div>
+        </div>);
+      })()}
 
       {/* 예약 추가 모달 */}
       {showAddModal && (
