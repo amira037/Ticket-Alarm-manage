@@ -2,7 +2,17 @@
 <html lang="ko">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" id="vp" content="width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=5, user-scalable=yes">
+<script>
+  // 폰에서 '전체 보기': 화면을 PC 폭(1100px)으로 펼쳐서 한 줄을 다 보이게 (손가락으로 확대·축소 가능)
+  const VP_NORMAL = 'width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=5, user-scalable=yes';
+  const VP_WIDE   = 'width=1100, minimum-scale=0.1, maximum-scale=5, user-scalable=yes';
+  window.setWideView = on => {
+    document.getElementById('vp').setAttribute('content', on ? VP_WIDE : VP_NORMAL);
+    try { localStorage.setItem('roster-wide', on ? '1' : ''); } catch (e) {}
+  };
+  try { if (localStorage.getItem('roster-wide')) document.getElementById('vp').setAttribute('content', VP_WIDE); } catch (e) {}
+</script>
 <title>인원부 — 예약 관리</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
@@ -132,6 +142,9 @@ function App() {
   const [showSettings, setShowSettings]       = useState(false);
   const [showAddModal, setShowAddModal]       = useState(false);
   const [editRow, setEditRow]                 = useState(null);   // 손으로 고치는 중인 예약
+  const [sortBy, setSortBy] = useState(() => { try { return localStorage.getItem('roster-sort') || 'order'; } catch(e) { return 'order'; } });   // 'order' 예약순 / 'name' 이름순
+  const [query, setQuery]   = useState('');   // 검색: 이름·연락처·예약번호
+  const [wideView, setWideView] = useState(() => { try { return !!localStorage.getItem('roster-wide'); } catch(e) { return false; } });
   const [showImportModal, setShowImportModal] = useState(false);
   const [importText, setImportText]   = useState("");
   const [importResult, setImportResult] = useState(null);
@@ -639,6 +652,16 @@ function App() {
   const totalPeople  = activeRows.reduce((s,r) => s + r.qty, 0);
   const totalAmount  = activeRows.reduce((s,r) => s + r.amount, 0);
   const showInfo     = shows.find(s => s.id === activeShow);
+  // 표에 보일 줄: 검색 → 정렬 (합계는 검색과 상관없이 회차 전체)
+  const q = query.trim().toLowerCase(), qDigits = query.replace(/\D/g, '');
+  const viewRows = rows
+    .filter(r => !q || String(r.name || '').toLowerCase().replace(/\s/g, '').includes(q.replace(/\s/g, ''))
+                    || String(r.id || '').toLowerCase().includes(q)
+                    || (qDigits.length >= 3 && String(r.phone || '').replace(/\D/g, '').includes(qDigits)))
+    .slice()
+    .sort((a, b) => sortBy === 'name'
+      ? (Number(!!a.cancelled) - Number(!!b.cancelled)) || String(a.name || '').localeCompare(String(b.name || ''), 'ko')
+      : 0);
   const alloc        = settings.seatAlloc?.[activeShow] || {};
   const allocTotal   = Object.values(alloc).reduce((s,v) => s + v, 0);
   const totalSeats   = allocTotal || settings.totalSeats;
@@ -683,7 +706,7 @@ function App() {
     <div style={{fontFamily:"Arial,sans-serif",background:"#f3f4f6",minHeight:"100vh"}}>
 
       {/* 헤더 */}
-      <div style={{background:"#1e293b",color:"#fff",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      <div style={{background:"#1e293b",color:"#fff",padding:"14px 20px",display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:10}}>
         <div>
           {performances.length > 1 ? (
             <select value={currentPid}
@@ -702,7 +725,12 @@ function App() {
             <span style={{marginLeft:8}}>{syncDot} {syncStatus==="syncing"?"동기화중":syncStatus==="ok"?"연결됨":syncStatus==="error"?"연결오류":""}</span>
           </div>
         </div>
-        <div style={{display:"flex",gap:8}}>
+        <div style={{display:"flex",gap:8,flexWrap:"wrap",justifyContent:"flex-end"}}>
+          <button onClick={()=>{ const on=!wideView; window.setWideView(on); setWideView(on); }}
+            title="폰에서 표 한 줄을 다 보이게 펼치기 (손가락으로 확대·축소)"
+            style={{background:wideView?"#f59e0b":"#334155",color:wideView?"#111":"#cbd5e1",border:"none",borderRadius:8,padding:"7px 14px",fontSize:12,cursor:"pointer",fontWeight:wideView?700:400}}>
+            {wideView ? "📱 폰 화면으로" : "🔍 전체 보기"}
+          </button>
           <button onClick={()=>fetchAll(adminKey)}
             style={{background:"#334155",color:"#cbd5e1",border:"none",borderRadius:8,padding:"7px 14px",fontSize:12,cursor:"pointer"}}>
             🔄 새로고침
@@ -836,8 +864,27 @@ function App() {
 
         {/* 예약 테이블 */}
         <div style={{background:"#fff",borderRadius:10,boxShadow:"0 1px 3px #0001",overflow:"hidden"}}>
-          <div style={{padding:"13px 16px",borderBottom:"1px solid #f3f4f6",fontWeight:700,fontSize:14,color:"#1e293b"}}>
-            {showInfo?.label} {showInfo?.time} — 예약 목록 ({rows.length}건 / 취소 {rows.filter(r=>r.cancelled).length}건)
+          <div style={{padding:"13px 16px",borderBottom:"1px solid #f3f4f6",display:"flex",flexWrap:"wrap",gap:10,alignItems:"center",justifyContent:"space-between"}}>
+            <div style={{fontWeight:700,fontSize:14,color:"#1e293b"}}>
+              {showInfo?.label} {showInfo?.time} — 예약 목록 ({rows.length}건 / 취소 {rows.filter(r=>r.cancelled).length}건)
+              {q && <span style={{fontWeight:400,fontSize:12,color:"#1a56db",marginLeft:6}}>· 검색 {viewRows.length}건</span>}
+            </div>
+            <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+              <div style={{position:"relative"}}>
+                <input value={query} onChange={e=>setQuery(e.target.value)} placeholder="🔎 이름·연락처·예약번호"
+                  style={{border:"1px solid #d1d5db",borderRadius:7,padding:"6px 26px 6px 10px",fontSize:12,width:180}}/>
+                {query && <button onClick={()=>setQuery('')} title="검색 지우기"
+                  style={{position:"absolute",right:4,top:"50%",transform:"translateY(-50%)",border:"none",background:"none",color:"#9ca3af",cursor:"pointer",fontSize:14}}>×</button>}
+              </div>
+              <div style={{display:"flex",border:"1px solid #d1d5db",borderRadius:7,overflow:"hidden"}}>
+                {[["order","예약순"],["name","이름순"]].map(([k,label])=>(
+                  <button key={k} onClick={()=>{ setSortBy(k); try { localStorage.setItem('roster-sort', k); } catch(e) {} }}
+                    style={{border:"none",padding:"6px 10px",fontSize:12,cursor:"pointer",background:sortBy===k?"#1e293b":"#fff",color:sortBy===k?"#fff":"#475569",fontWeight:sortBy===k?700:400}}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
           <div style={{overflowX:"auto"}}>
             <table style={{width:"100%",minWidth:700,borderCollapse:"collapse",fontSize:13}}>
@@ -849,7 +896,7 @@ function App() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((r, idx) => {
+                {viewRows.map((r, idx) => {
                   const rowBg = r.cancelled ? "#fef2f2" : r.checked_in ? "#f0fdf4" : "";
                   const rowHover = r.cancelled ? "#fee2e2" : r.checked_in ? "#dcfce7" : "#f9fafb";
                   const canConfirmPay = !r.cancelled && (r.payStatus === '미입금' || r.payStatus === '현장결제예정');
@@ -862,8 +909,13 @@ function App() {
                       <td style={{padding:"9px 12px",whiteSpace:"nowrap"}}><SrcBadge source={r.source} color={srcColorMap[r.source]}/></td>
                       <td style={{padding:"9px 12px",fontWeight:600,color:r.cancelled?"#9ca3af":"",textDecoration:r.cancelled?"line-through":"",whiteSpace:"nowrap"}}>
                         {r.name}
-                        {r.payStatus==='현장결제예정'&&<span style={{fontSize:10,marginLeft:4,color:"#1d4ed8",background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:4,padding:"0 4px"}}>현장</span>}
-                        {r.onSiteIssue&&!r.cancelled&&<span title="현장에서 티켓을 발권해 주세요" style={{fontSize:10,marginLeft:4,color:"#b45309",background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:4,padding:"0 4px",fontWeight:700}}>현장발권</span>}
+                        {/* 배지는 이름 아래 줄에 (옆칸이 넓어지지 않게) */}
+                        {(r.payStatus==='현장결제예정' || (r.onSiteIssue&&!r.cancelled)) && (
+                          <div style={{display:"flex",gap:3,marginTop:3,flexWrap:"wrap"}}>
+                            {r.payStatus==='현장결제예정'&&<span title="현장에서 결제 예정" style={{fontSize:10,color:"#1d4ed8",background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:4,padding:"0 4px",fontWeight:600,lineHeight:"16px"}}>현장결제</span>}
+                            {r.onSiteIssue&&!r.cancelled&&<span title="현장에서 티켓을 발권해 주세요" style={{fontSize:10,color:"#b45309",background:"#fffbeb",border:"1px solid #fcd34d",borderRadius:4,padding:"0 4px",fontWeight:700,lineHeight:"16px"}}>현장발권</span>}
+                          </div>
+                        )}
                       </td>
                       <td style={{padding:"9px 12px",color:"#6b7280",whiteSpace:"nowrap"}}>{r.phone}</td>
                       <td style={{padding:"9px 12px"}}>
@@ -936,10 +988,10 @@ function App() {
                     </tr>
                   );
                 })}
-                {rows.length===0&&<tr><td colSpan={11} style={{padding:32,textAlign:"center",color:"#9ca3af"}}>예약이 없습니다</td></tr>}
+                {viewRows.length===0&&<tr><td colSpan={11} style={{padding:32,textAlign:"center",color:"#9ca3af"}}>{q ? `'${query}'에 맞는 예약이 없어요` : '예약이 없습니다'}</td></tr>}
                 {rows.length>0&&(
                   <tr style={{background:"#f9fafb",borderTop:"2px solid #e5e7eb",fontWeight:700}}>
-                    <td colSpan={6} style={{padding:"9px 12px",color:"#6b7280",fontSize:12}}>합계 <span style={{fontWeight:400,color:"#9ca3af"}}>(취소 제외)</span></td>
+                    <td colSpan={6} style={{padding:"9px 12px",color:"#6b7280",fontSize:12}}>합계 <span style={{fontWeight:400,color:"#9ca3af"}}>({q ? '검색과 상관없이 회차 전체, ' : ''}취소 제외)</span></td>
                     <td style={{padding:"9px 12px",textAlign:"center"}}>{totalPeople}</td>
                     <td style={{padding:"9px 12px"}}>{totalAmount.toLocaleString()}원</td>
                     <td/>

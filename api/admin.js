@@ -62,11 +62,16 @@ export default async function handler(req, res) {
       db.getSeatAlloc(),
     ]);
 
-    // 각 회차의 실제 booked 수 계산 (입금확인 + 미입금 모두 포함)
+    // 각 회차의 판매 매수 — 예매 페이지(api/config.js)와 같은 기준:
+    // 우리 시스템(직접) 입금확인 + 미입금 + 현장결제예정. 네이버·인터파크는 판매처별 배정석이 따로라 빼고 센다.
+    const isDirectSrc = r => !r.source || r.source === '직접';
+    const sumQty = list => list.reduce((sum, r) => sum + (r.quantity||0), 0);
     const sessionsWithBooked = sessions.map(s => {
-      const confirmed = reservations.filter(r => r.sessionId === s.id && r.payStatus === '입금확인').reduce((sum, r) => sum + (r.quantity||0), 0);
-      const pending   = reservations.filter(r => r.sessionId === s.id && (r.payStatus === '미입금' || r.payStatus === '현장결제예정')).reduce((sum, r) => sum + (r.quantity||0), 0);
-      return { ...s, bookedConfirmed: confirmed, bookedPending: pending, booked: confirmed + pending };
+      const mine      = reservations.filter(r => r.sessionId === s.id);
+      const confirmed = sumQty(mine.filter(r => r.payStatus === '입금확인' && isDirectSrc(r)));
+      const pending   = sumQty(mine.filter(r => r.payStatus === '미입금' || r.payStatus === '현장결제예정'));
+      const external  = sumQty(mine.filter(r => r.payStatus === '입금확인' && !isDirectSrc(r)));
+      return { ...s, bookedConfirmed: confirmed, bookedPending: pending, bookedExternal: external, booked: confirmed + pending };
     });
 
     const [performances, defaultPid] = await Promise.all([listPerformances(), getDefaultPid()]);
